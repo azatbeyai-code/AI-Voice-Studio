@@ -83,7 +83,7 @@ def transcribe_job(job_id: str, video_path: Path, language: str):
                     m, ms = divmod(ms, 60000)
                     s, ms = divmod(ms, 1000)
                     return f"{h:02}:{m:02}:{s:02},{ms:03}"
-                out.write(f"{i}\\n{stamp(seg.start)} --> {stamp(seg.end)}\\n{seg.text.strip()}\\n\\n")
+                out.write(f"{i}\n{stamp(seg.start)} --> {stamp(seg.end)}\n{seg.text.strip()}\n\n")
         with db() as conn:
             conn.execute("UPDATE jobs SET status='completed' WHERE id=?", (job_id,))
     except Exception as exc:
