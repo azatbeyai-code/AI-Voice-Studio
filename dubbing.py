@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import subprocess
 import uuid
+
+import librosa
 from pathlib import Path
 
 import torch
@@ -36,7 +38,26 @@ def _translate(text: str) -> str:
     return tokenizer.batch_decode(output, skip_special_tokens=True)[0].strip()
 
 
-def process_video(video: Path, reference: Path, output: Path, work: Path):
+def _voice_gender(source_wav: Path, start: float, end: float, work: Path) -> str:
+    clip = work / f"speaker_{uuid.uuid4().hex}.wav"
+    duration = max(0.35, end - start)
+    _run(["ffmpeg", "-y", "-ss", start, "-i", source_wav, "-t", duration,
+          "-ac", "1", "-ar", "16000", clip])
+    try:
+        samples, sr = librosa.load(str(clip), sr=16000)
+        if len(samples) < 4000:
+            return "male"
+        pitches = librosa.yin(samples, fmin=70, fmax=350, sr=sr)
+        valid = pitches[(pitches >= 70) & (pitches <= 350)]
+        if len(valid) == 0:
+            return "male"
+        threshold = float(os.getenv("SPEAKER_PITCH_THRESHOLD_HZ", "165"))
+        return "female" if float(valid.mean()) >= threshold else "male"
+    finally:
+        clip.unlink(missing_ok=True)
+
+
+def process_video(video: Path, male_reference: Path, female_reference: Path, output: Path, work: Path):
     """Offline pipeline: Russian ASR -> local RU/UZ translation -> Navoiy TTS -> mux."""
     work.mkdir(parents=True, exist_ok=True)
     source_wav = work / "source.wav"
@@ -57,8 +78,10 @@ def process_video(video: Path, reference: Path, output: Path, work: Path):
     checkpoint = os.getenv("NAVOIY_CHECKPOINT", "navoiy-tts/emotion_600h_joint.pt")
     inference = os.getenv("NAVOIY_INFERENCE", "navoiy-tts/inference.py")
     python = os.getenv("NAVOIY_PYTHON", "python")
-    reference_wav = work / "reference.wav"
-    _run(["ffmpeg", "-y", "-i", reference, "-ac", "1", "-ar", "24000", reference_wav])
+    male_wav = work / "male_reference.wav"
+    female_wav = work / "female_reference.wav"
+    _run(["ffmpeg", "-y", "-i", male_reference, "-ac", "1", "-ar", "24000", male_wav])
+    _run(["ffmpeg", "-y", "-i", female_reference, "-ac", "1", "-ar", "24000", female_wav])
 
     rendered = []
     for index, segment in enumerate(segments):
@@ -68,6 +91,8 @@ def process_video(video: Path, reference: Path, output: Path, work: Path):
         translated = _translate(source_text)
         if not translated:
             continue
+        gender = _voice_gender(source_wav, float(segment.start), float(segment.end), work)
+        reference_wav = female_wav if gender == "female" else male_wav
         clip = work / f"line_{index:04d}.wav"
         _run([
             python, inference,
