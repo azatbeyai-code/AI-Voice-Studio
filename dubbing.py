@@ -5,7 +5,9 @@ import subprocess
 import uuid
 
 import librosa
+import numpy as np
 from pathlib import Path
+from resemblyzer import VoiceEncoder, preprocess_wav
 
 import torch
 from faster_whisper import WhisperModel
@@ -38,24 +40,46 @@ def _translate(text: str) -> str:
     return tokenizer.batch_decode(output, skip_special_tokens=True)[0].strip()
 
 
-def _voice_gender(source_wav: Path, start: float, end: float, work: Path) -> str:
-    clip = work / f"speaker_{uuid.uuid4().hex}.wav"
-    duration = max(0.35, end - start)
-    _run(["ffmpeg", "-y", "-ss", start, "-i", source_wav, "-t", duration,
-          "-ac", "1", "-ar", "16000", clip])
-    try:
-        samples, sr = librosa.load(str(clip), sr=16000)
-        if len(samples) < 4000:
-            return "male"
-        pitches = librosa.yin(samples, fmin=70, fmax=350, sr=sr)
-        valid = pitches[(pitches >= 70) & (pitches <= 350)]
-        if len(valid) == 0:
-            return "male"
-        threshold = float(os.getenv("SPEAKER_PITCH_THRESHOLD_HZ", "165"))
-        return "female" if float(valid.mean()) >= threshold else "male"
-    finally:
-        clip.unlink(missing_ok=True)
+def _median_pitch(utterance):
+    if len(utterance) < 4000:
+        return None
+    pitches = librosa.yin(utterance, fmin=70, fmax=350, sr=16000)
+    valid = pitches[(pitches >= 70) & (pitches <= 350)]
+    return float(np.median(valid)) if len(valid) else None
 
+def _speaker_assignments(source_wav: Path, segments, work: Path):
+    """Cluster utterance embeddings locally and infer one gender per cluster."""
+    audio = preprocess_wav(str(source_wav))
+    encoder = VoiceEncoder()
+    clusters = []
+    assignments = []
+    threshold = float(os.getenv("SPEAKER_SIMILARITY_THRESHOLD", "0.72"))
+    for segment in segments:
+        start = max(0, int(float(segment.start) * 16000))
+        end = min(len(audio), int(float(segment.end) * 16000))
+        utterance = audio[start:end]
+        if len(utterance) < 9600:
+            assignments.append(None)
+            continue
+        embedding = encoder.embed_utterance(utterance)
+        embedding = embedding / (np.linalg.norm(embedding) + 1e-9)
+        scores = [float(np.dot(embedding, item["centroid"])) for item in clusters]
+        best = int(np.argmax(scores)) if scores else -1
+        if best >= 0 and scores[best] >= threshold:
+            cluster = clusters[best]
+            cluster["embeddings"].append(embedding)
+            centroid = np.mean(cluster["embeddings"], axis=0)
+            cluster["centroid"] = centroid / (np.linalg.norm(centroid) + 1e-9)
+            cluster["pitch"].append(_median_pitch(utterance))
+            assignments.append(best)
+        else:
+            clusters.append({"centroid": embedding, "embeddings": [embedding], "pitch": [_median_pitch(utterance)]})
+            assignments.append(len(clusters) - 1)
+    threshold_hz = float(os.getenv("SPEAKER_PITCH_THRESHOLD_HZ", "165"))
+    for cluster in clusters:
+        pitches = [p for p in cluster["pitch"] if p is not None]
+        cluster["gender"] = "female" if pitches and float(np.median(pitches)) >= threshold_hz else "male"
+    return [clusters[index]["gender"] if index is not None else "male" for index in assignments], len(clusters)
 
 def process_video(video: Path, male_reference: Path, female_reference: Path, output: Path, work: Path):
     """Offline pipeline: Russian ASR -> local RU/UZ translation -> Navoiy TTS -> mux."""
@@ -83,6 +107,8 @@ def process_video(video: Path, male_reference: Path, female_reference: Path, out
     _run(["ffmpeg", "-y", "-i", male_reference, "-ac", "1", "-ar", "24000", male_wav])
     _run(["ffmpeg", "-y", "-i", female_reference, "-ac", "1", "-ar", "24000", female_wav])
 
+    speaker_genders, speaker_count = _speaker_assignments(source_wav, segments, work)
+    print(f"[dubbing] clustered {speaker_count} speaker(s)")
     rendered = []
     for index, segment in enumerate(segments):
         source_text = segment.text.strip()
@@ -91,7 +117,7 @@ def process_video(video: Path, male_reference: Path, female_reference: Path, out
         translated = _translate(source_text)
         if not translated:
             continue
-        gender = _voice_gender(source_wav, float(segment.start), float(segment.end), work)
+        gender = speaker_genders[index]
         reference_wav = female_wav if gender == "female" else male_wav
         clip = work / f"line_{index:04d}.wav"
         _run([
@@ -122,8 +148,9 @@ def process_video(video: Path, male_reference: Path, female_reference: Path, out
         "ffprobe", "-v", "error", "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1", str(video)
     ], text=True).strip())
-    filters.append(f"anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration={duration}[silence]")
-    graph = ";".join(filters) + ";" + "".join(labels) + f"[silence]amix=inputs={len(labels)+1}:duration=longest:normalize=0[dub]"
+    bg_volume = float(os.getenv("DUB_BACKGROUND_VOLUME", "0.14"))
+    filters.append(f"[0:a]volume={bg_volume},aresample=48000[background]")
+    graph = ";".join(filters) + ";" + "".join(labels) + f"[background]amix=inputs={len(labels)+1}:duration=longest:normalize=0[dub]"
     _run([
         "ffmpeg", "-y", *inputs, "-filter_complex", graph,
         "-map", "0:v:0", "-map", "[dub]", "-c:v", "copy",
