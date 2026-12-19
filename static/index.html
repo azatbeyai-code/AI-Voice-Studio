@@ -20,7 +20,7 @@ audio{width:100%;margin-top:8px}.tag{font-size:12px;background:#edf1f6;border-ra
 <div id="voices">Yuklanmoqda...</div>
 </section>
 <section class="panel"><h2>Yangi ovoz profili</h2>
-<form id="voiceForm"><div class="row"><input name="name" placeholder="Masalan: Yigit ovozi yoki Qiz ovozi" required>
+<div class="row"><button type="button" class="secondary" onclick="presetVoice('Yigit ovozi','Erkak ovozi uchun sinov profili')">Yigit ovozi profilini tanlash</button><button type="button" class="secondary" onclick="presetVoice('Qiz ovozi','Ayol ovozi uchun sinov profili')">Qiz ovozi profilini tanlash</button></div><form id="voiceForm"><div class="row"><input name="name" placeholder="Masalan: Yigit ovozi yoki Qiz ovozi" required>
 <input name="description" placeholder="Ovoz tavsifi (ixtiyoriy)"></div>
 <label><input style="width:auto" type="checkbox" name="consent_confirmed" required> Ovoz egasi bu ovozni AI orqali yaratishga rozilik bergan</label>
 <button>Ovoz profilini yaratish</button></form></section>
@@ -44,6 +44,7 @@ audio{width:100%;margin-top:8px}.tag{font-size:12px;background:#edf1f6;border-ra
 const $=s=>document.querySelector(s);
 async function api(url,opts={}){const r=await fetch(url,opts);if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.detail||"Xatolik yuz berdi")}return r}
 async function json(url,opts={}){const r=await api(url,opts);return r.json()}
+function presetVoice(name,description){$("#voiceForm [name=name]").value=name;$("#voiceForm [name=description]").value=description;$("#voiceForm").scrollIntoView({behavior:"smooth",block:"center"});}
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 async function refresh(){try{const r=await json("/api/voices");$("#voices").innerHTML=r.length?r.map(v=>'<div class="voice"><b>'+esc(v.name)+'</b> <span class="tag">'+(v.is_cloned?"Model tayyor":"Namuna kerak")+'</span><p class="muted">'+esc(v.description||"")+'</p><small>'+v.samples.length+' ta audio namuna</small><button '+(!v.samples.length||v.is_cloned?'disabled':'')+' onclick="cloneVoice(\''+v.id+'\')">AI ovoz modelini yaratish</button><button class="secondary" onclick="deleteVoice(\''+v.id+'\')">Profilni o‘chirish</button></div>').join(""):"<p class='muted'>Hozircha profil yo‘q. Avval yigit va qiz ovozi profillarini yarating.</p>";const opts='<option value="">Ovozni tanlang</option>'+r.map(v=>'<option value="'+v.id+'">'+esc(v.name)+(v.is_cloned?'':' — model tayyor emas')+'</option>').join("");$("#voiceSelect").innerHTML=opts;$("#speakVoice").innerHTML=opts}catch(e){$("#voices").textContent=e.message}}
 window.cloneVoice=async id=>{try{alert("Ovoz modeli yaratilmoqda. Bu biroz vaqt olishi mumkin.");await json("/api/voices/"+id+"/clone",{method:"POST"});await refresh();alert("Ovoz modeli tayyor! Endi matnni gapirtirishingiz mumkin.")}catch(e){alert(e.message)}};
