@@ -22,7 +22,7 @@ button{background:#202b3c;color:white;border:0;font-weight:600;cursor:pointer}bu
 <label>Ayol personajlar uchun ovoz</label><select name="female_voice_id" id="femaleVoice" required><option value="">Qiz ovozini tanlang</option></select>
 <button>O‘zbekcha dublyajni boshlash</button></form>
 <div id="dubStatus" class="status" hidden></div>
-<p class="muted"><small>Nutq ohangining balandligiga qarab erkak va ayol segmentlari ajratiladi; mos ravishda tanlangan Yigit/Qiz profili qo‘llanadi. Bu avtomatik ajratish taxminiy bo‘lib, ovozlar bir-biriga yaqin bo‘lsa xato qilishi mumkin.</small></p></section>
+<p class="muted"><small>Har bir gapning ovoz izi mahalliy modelda solishtirilib, bir xil odamning gaplari guruhlanadi. So‘ng erkak personajga Yigit ovozi, ayol personajga Qiz ovozi biriktiriladi. Asl fon tovushi past ovozda saqlanadi.</small></p></section>
 </main><script>
 const $=s=>document.querySelector(s);
 async function req(url,opts={}){const r=await fetch(url,opts);if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.detail||"Xatolik yuz berdi")}return r}
