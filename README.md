@@ -6,7 +6,8 @@ AI Voice Studio — ruscha videodagi nutqni aniqlash, o‘zbekchaga tarjima qili
 1. Video audiosi ajratiladi va ruscha nutq segmentlari faster-whisper bilan aniqlanadi.
 2. Har bir segment mahalliy NLLB-200 modeli orqali rus tilidan o‘zbekchaga tarjima qilinadi.
 3. Navoiy TTS / CosyVoice2 yuklangan ovoz namunasidan foydalanib o‘zbekcha nutq yaratadi.
-4. Yangi nutq segmentlari asl nutq boshlangan vaqtga joylanadi va videoga MP4 sifatida qo‘shiladi.
+4. Segmentning ovoz balandligi (pitch) taxminan tekshiriladi: erkak deb topilsa Yigit profili, ayol deb topilsa Qiz profili ishlatiladi.
+5. Yangi nutq segmentlari asl nutq boshlangan vaqtga joylanadi va videoga MP4 sifatida qo‘shiladi.
 
 Bu oqim tashqi pullik TTS yoki tarjima API xizmatiga so‘rov yubormaydi. Modellar serverga yuklanib, serverning o‘zida ishlaydi.
 
@@ -47,7 +48,7 @@ python navoiy-tts/inference.py --cosyvoice-dir CosyVoice --base-model-dir CosyVo
 Hostingda DATA_DIR uchun persistent disk ulang. Model fayllari va foydalanuvchi audio namunalari repozitoriyaga commit qilinmasin.
 
 ## Hozirgi MVP cheklovlari
-Joriy dublyaj bitta tanlangan ovoz namunasini butun videodagi nutq segmentlariga qo‘llaydi. Bir videodagi bir nechta personajni avtomatik diarizatsiya qilib, har bir erkak/ayol personajni alohida Yigit/Qiz profiliga bog‘lash keyingi bosqichda qo‘shiladi.
+Joriy dublyaj pitch asosida erkak/ayol segmentlarini taxminan ajratadi va ularga tanlangan Yigit/Qiz profillarini qo‘llaydi. Bu to‘liq speaker diarizatsiyasi emas: bir xil jinsdagi bir nechta odamni alohida shaxs sifatida ajratmaydi, pitch diapazonlari ustma-ust tushishi mumkin.
 
 Ruscha subtitr matni emas, hozircha videoning ruscha audio nutqi ASR orqali olinadi; subtitr fayli bilan sinxronlashtirish ham keyingi bosqich.
 
