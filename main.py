@@ -8,10 +8,10 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-import requests
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, BackgroundTasks
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from dubbing import process_video
 
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.getenv("DATA_DIR", BASE / "data"))
@@ -51,6 +51,10 @@ def init_db():
             id TEXT PRIMARY KEY, filename TEXT NOT NULL, status TEXT NOT NULL,
             language TEXT NOT NULL, error TEXT DEFAULT '', created_at TEXT NOT NULL
         )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS dubbing_jobs (
+            id TEXT PRIMARY KEY, filename TEXT NOT NULL, status TEXT NOT NULL,
+            output_file TEXT DEFAULT '', error TEXT DEFAULT '', created_at TEXT NOT NULL
+        )""")
 
 
 init_db()
@@ -62,13 +66,6 @@ def now():
 
 def safe_name(name: str) -> str:
     return Path(name or "upload.bin").name.replace("/", "_").replace("\\", "_")
-
-
-def elevenlabs_key():
-    key = os.getenv("ELEVENLABS_API_KEY", "").strip()
-    if not key:
-        raise HTTPException(503, "Ovoz yaratish xizmati ulanmagan. ELEVENLABS_API_KEY sozlang.")
-    return key
 
 
 def transcribe_job(job_id: str, video_path: Path, language: str):
@@ -106,8 +103,9 @@ def transcribe_job(job_id: str, video_path: Path, language: str):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "service": "AI Voice Studio", "version": "0.2.0",
-            "speech_provider_ready": bool(os.getenv("ELEVENLABS_API_KEY"))}
+    return {"ok": True, "service": "AI Voice Studio", "version": "0.3.0",
+            "local_dubbing": True,
+            "tts_model_ready": Path(os.getenv("NAVOIY_INFERENCE", "navoiy-tts/inference.py")).exists()}
 
 
 @app.get("/api/voices")
@@ -163,83 +161,6 @@ async def add_sample(voice_id: str, transcript: str = Form(...), audio: UploadFi
     return {"id": sample_id, "message": "Audio namuna saqlandi"}
 
 
-@app.post("/api/voices/{voice_id}/clone")
-def clone_voice(voice_id: str):
-    key = elevenlabs_key()
-    with db() as conn:
-        voice = conn.execute("SELECT * FROM voices WHERE id=?", (voice_id,)).fetchone()
-        samples = conn.execute("SELECT filename FROM samples WHERE voice_id=?", (voice_id,)).fetchall()
-    if not voice:
-        raise HTTPException(404, "Ovoz profili topilmadi")
-    if not voice["consent_confirmed"]:
-        raise HTTPException(403, "Ovoz egasining roziligi tasdiqlanmagan")
-    if not samples:
-        raise HTTPException(400, "Avval ushbu profilga audio namuna yuklang")
-    if voice["provider_voice_id"]:
-        return {"ok": True, "message": "Bu ovoz avval yaratilgan", "is_cloned": True}
-    handles = []
-    try:
-        files = []
-        for row in samples:
-            path = DATA / row["filename"]
-            if not path.is_file():
-                raise HTTPException(500, "Saqlangan audio fayl topilmadi")
-            handle = path.open("rb")
-            handles.append(handle)
-            files.append(("files", (path.name, handle, "application/octet-stream")))
-        response = requests.post(
-            "https://api.elevenlabs.io/v1/voices/add",
-            headers={"xi-api-key": key},
-            data={"name": voice["name"], "description": voice["description"] or "AI Voice Studio voice profile"},
-            files=files, timeout=180)
-        if not response.ok:
-            print("ElevenLabs clone error:", response.status_code, response.text[:1000])
-            raise HTTPException(502, "Ovoz modeli yaratilmadi. API kaliti, tarif va audio namunalarni tekshiring.")
-        provider_id = response.json().get("voice_id")
-        if not provider_id:
-            raise HTTPException(502, "Ovoz xizmati voice_id qaytarmadi")
-        with db() as conn:
-            conn.execute("UPDATE voices SET provider_voice_id=? WHERE id=?", (provider_id, voice_id))
-        return {"ok": True, "is_cloned": True, "message": "Ovoz modeli yaratildi"}
-    except requests.RequestException as exc:
-        print("ElevenLabs request failed:", repr(exc))
-        raise HTTPException(502, "Ovoz xizmati bilan bog‘lanib bo‘lmadi")
-    finally:
-        for handle in handles:
-            handle.close()
-
-
-@app.post("/api/voices/{voice_id}/speak")
-def speak(voice_id: str, text: str = Form(...)):
-    key = elevenlabs_key()
-    if not text.strip():
-        raise HTTPException(400, "Gapirtirish uchun matn kiriting")
-    if len(text) > 5000:
-        raise HTTPException(400, "Matn 5000 belgidan oshmasin")
-    with db() as conn:
-        voice = conn.execute("SELECT provider_voice_id FROM voices WHERE id=?", (voice_id,)).fetchone()
-    if not voice:
-        raise HTTPException(404, "Ovoz profili topilmadi")
-    if not voice["provider_voice_id"]:
-        raise HTTPException(409, "Avval audio namunani yuklab, ovoz modelini yarating")
-    try:
-        response = requests.post(
-            f"https://api.elevenlabs.io/v1/text-to-speech/{voice['provider_voice_id']}",
-            headers={"xi-api-key": key, "Accept": "audio/mpeg", "Content-Type": "application/json"},
-            json={"text": text.strip(), "model_id": "eleven_multilingual_v2",
-                  "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}},
-            timeout=180)
-        if not response.ok:
-            print("ElevenLabs TTS error:", response.status_code, response.text[:1000])
-            raise HTTPException(502, "Ovoz yaratilmadi. Matn, API limiti yoki ovoz modelini tekshiring.")
-        output = OUTPUT_DIR / f"{uuid.uuid4().hex}.mp3"
-        output.write_bytes(response.content)
-        return FileResponse(output, filename="AI-Voice-Studio.mp3", media_type="audio/mpeg")
-    except requests.RequestException as exc:
-        print("ElevenLabs TTS request failed:", repr(exc))
-        raise HTTPException(502, "Ovoz xizmati bilan bog‘lanib bo‘lmadi")
-
-
 @app.delete("/api/voices/{voice_id}")
 def delete_voice(voice_id: str):
     with db() as conn:
@@ -285,6 +206,72 @@ def download_subtitles(job_id: str):
     if not path.exists():
         raise HTTPException(404, "Subtitr hali tayyor emas")
     return FileResponse(path, filename=f"{job_id}.srt", media_type="application/x-subrip")
+
+
+
+def run_dubbing_job(job_id: str, video_path: Path, reference_path: Path):
+    work = DATA / "dubbing" / job_id
+    output = OUTPUT_DIR / f"{job_id}_uz.mp4"
+    try:
+        process_video(video_path, reference_path, output, work)
+        with db() as conn:
+            conn.execute("UPDATE dubbing_jobs SET status='completed', output_file=? WHERE id=?",
+                         (str(output.relative_to(DATA)), job_id))
+    except Exception as exc:
+        print(f"[dubbing:{job_id}] {type(exc).__name__}: {exc}")
+        with db() as conn:
+            conn.execute("UPDATE dubbing_jobs SET status='failed', error=? WHERE id=?",
+                         ("Dublyaj bajarilmadi. Server sozlamalari va GPU modelini tekshiring.", job_id))
+
+
+@app.post("/api/dubbing")
+async def create_dubbing(background: BackgroundTasks, video: UploadFile = File(...),
+                         voice_id: str = Form(...)):
+    ext = Path(safe_name(video.filename)).suffix.lower()
+    if ext not in ALLOWED_VIDEO:
+        raise HTTPException(400, "MP4, MOV, MKV, WEBM yoki AVI video yuklang")
+    with db() as conn:
+        voice = conn.execute("SELECT id FROM voices WHERE id=?", (voice_id,)).fetchone()
+        sample = conn.execute("SELECT filename FROM samples WHERE voice_id=? ORDER BY created_at LIMIT 1",
+                              (voice_id,)).fetchone()
+    if not voice:
+        raise HTTPException(404, "Ovoz profili topilmadi")
+    if not sample:
+        raise HTTPException(400, "Tanlangan ovozga avval audio namuna yuklang")
+    reference = DATA / sample["filename"]
+    if not reference.is_file():
+        raise HTTPException(500, "Ovoz namunasi serverda topilmadi")
+    job_id = uuid.uuid4().hex
+    video_path = VIDEO_DIR / f"dub_{job_id}{ext}"
+    with video_path.open("wb") as out:
+        shutil.copyfileobj(video.file, out)
+    with db() as conn:
+        conn.execute("INSERT INTO dubbing_jobs(id,filename,status,created_at) VALUES(?,?,?,?)",
+                     (job_id, safe_name(video.filename), "processing", now()))
+    background.add_task(run_dubbing_job, job_id, video_path, reference)
+    return {"id": job_id, "status": "processing"}
+
+
+@app.get("/api/dubbing/{job_id}")
+def dubbing_status(job_id: str):
+    with db() as conn:
+        row = conn.execute("SELECT id,filename,status,error,created_at FROM dubbing_jobs WHERE id=?",
+                           (job_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Dublyaj vazifasi topilmadi")
+    return dict(row)
+
+
+@app.get("/api/dubbing/{job_id}/download")
+def download_dubbed_video(job_id: str):
+    with db() as conn:
+        row = conn.execute("SELECT output_file,status FROM dubbing_jobs WHERE id=?", (job_id,)).fetchone()
+    if not row or row["status"] != "completed" or not row["output_file"]:
+        raise HTTPException(404, "Tayyor video hali mavjud emas")
+    path = DATA / row["output_file"]
+    if not path.is_file():
+        raise HTTPException(404, "Tayyor video fayli topilmadi")
+    return FileResponse(path, filename="AI-Voice-Studio-UZ.mp4", media_type="video/mp4")
 
 
 app.mount("/", StaticFiles(directory=BASE / "static", html=True), name="static")
