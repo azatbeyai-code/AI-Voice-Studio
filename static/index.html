@@ -8,6 +8,7 @@ button{background:#202b3c;color:white;border:0;font-weight:600;cursor:pointer}bu
 @media(max-width:620px){.row{grid-template-columns:1fr}}
 </style></head><body><main class="wrap">
 <h1>AI Voice Studio</h1><p class="muted">Ruscha videoni siz bergan yigit yoki qiz ovozida o‘zbekcha dublyaj qiling.</p>
+<div id="runtimeStatus" class="status">Server holati tekshirilmoqda...</div>
 <section class="panel"><h2>1. Ovoz profillari</h2><div id="voices">Yuklanmoqda...</div>
 <div class="row"><button type="button" class="secondary" onclick="preset('Yigit ovozi','Siz bergan erkak ovozi')">Yigit ovozi</button><button type="button" class="secondary" onclick="preset('Qiz ovozi','Siz bergan ayol ovozi')">Qiz ovozi</button></div>
 <form id="voiceForm"><input name="name" placeholder="Ovoz nomi" required><input name="description" placeholder="Tavsif (ixtiyoriy)">
@@ -37,5 +38,7 @@ $('#voiceForm').onsubmit=async e=>{e.preventDefault();try{await data("/api/voice
 $('#sampleForm').onsubmit=async e=>{e.preventDefault();try{const d=new FormData(e.target),id=d.get("voice_id");await data("/api/voices/"+id+"/samples",{method:"POST",body:d});e.target.reset();await refresh();alert("Audio namuna saqlandi")}catch(x){alert(x.message)}};
 $('#dubbingForm').onsubmit=async e=>{e.preventDefault();const box=$('#dubStatus'),btn=e.submitter;box.hidden=false;box.textContent="Video yuklanmoqda...";btn.disabled=true;try{const j=await data("/api/dubbing",{method:"POST",body:new FormData(e.target)});pollDub(j.id)}catch(x){box.textContent=x.message}finally{btn.disabled=false}};
 async function pollDub(id){const box=$('#dubStatus');try{const j=await data("/api/dubbing/"+id);if(j.status==="completed"){box.innerHTML='Dublyaj tayyor. <a href="/api/dubbing/'+id+'/download">MP4 videoni yuklab olish</a>';return}if(j.status==="failed"){box.textContent=j.error||"Dublyaj bajarilmadi";return}box.textContent="Nutq aniqlanmoqda, tarjima qilinmoqda va ovoz videoga joylanmoqda...";setTimeout(()=>pollDub(id),5000)}catch(e){box.textContent=e.message}}
+async function checkRuntime(){const box=$('#runtimeStatus');try{const h=await data('/api/health');const r=h.dubbing_runtime;if(r&&r.ready){box.textContent='Dublyaj muhiti tayyor.'}else{box.textContent='Sayt serveri ishlayapti, lekin dublyaj hali tayyor emas: '+(r?.message||'server sozlamalarini tekshirish kerak');}}catch(e){box.textContent='Server holatini tekshirib bo‘lmadi.'}}
 refresh();
+checkRuntime();
 </script></body></html>
