@@ -118,10 +118,15 @@ def process_video(video: Path, male_reference: Path, female_reference: Path, out
         delay = max(0, round(start * 1000))
         filters.append(f"[{i+1}:a]adelay={delay}|{delay},aresample=48000[a{i}]")
         labels.append(f"[a{i}]")
-    graph = ";".join(filters) + ";" + "".join(labels) + f"amix=inputs={len(labels)}:duration=longest:normalize=0[dub]"
+    duration = float(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", str(video)
+    ], text=True).strip())
+    filters.append(f"anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration={duration}[silence]")
+    graph = ";".join(filters) + ";" + "".join(labels) + f"[silence]amix=inputs={len(labels)+1}:duration=longest:normalize=0[dub]"
     _run([
         "ffmpeg", "-y", *inputs, "-filter_complex", graph,
         "-map", "0:v:0", "-map", "[dub]", "-c:v", "copy",
-        "-c:a", "aac", "-b:a", "192k", "-shortest", output,
+        "-c:a", "aac", "-b:a", "192k", "-t", str(duration), output,
     ])
     return output
