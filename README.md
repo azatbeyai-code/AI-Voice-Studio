@@ -6,8 +6,9 @@ AI Voice Studio — ruscha videodagi nutqni aniqlash, o‘zbekchaga tarjima qili
 1. Video audiosi ajratiladi va ruscha nutq segmentlari faster-whisper bilan aniqlanadi.
 2. Har bir segment mahalliy NLLB-200 modeli orqali rus tilidan o‘zbekchaga tarjima qilinadi.
 3. Navoiy TTS / CosyVoice2 yuklangan ovoz namunasidan foydalanib o‘zbekcha nutq yaratadi.
-4. Segmentning ovoz balandligi (pitch) taxminan tekshiriladi: erkak deb topilsa Yigit profili, ayol deb topilsa Qiz profili ishlatiladi.
-5. Yangi nutq segmentlari asl nutq boshlangan vaqtga joylanadi va videoga MP4 sifatida qo‘shiladi.
+4. Resemblyzer ovoz embeddinglari orqali gap segmentlari bir xil personajlarga guruhlanadi; pitch medianasi bilan personaj erkak/ayol deb taxmin qilinadi.
+5. Erkak segmentlariga Yigit profili, ayol segmentlariga Qiz profili qo‘llanadi. Asl audio past balandlikda fon sifatida saqlanadi.
+6. Yangi nutq segmentlari asl gap boshlangan vaqtga joylanadi va MP4 eksport qilinadi.
 
 Bu oqim tashqi pullik TTS yoki tarjima API xizmatiga so‘rov yubormaydi. Modellar serverga yuklanib, serverning o‘zida ishlaydi.
 
@@ -38,6 +39,9 @@ python navoiy-tts/inference.py --cosyvoice-dir CosyVoice --base-model-dir CosyVo
 - WHISPER_MODEL: ASR modeli, standart small.
 - WHISPER_DEVICE: ASR uchun cpu yoki cuda.
 - WHISPER_COMPUTE_TYPE: standart int8.
+- SPEAKER_SIMILARITY_THRESHOLD: speaker embedding klasterlash chegarasi, standart 0.72.
+- SPEAKER_PITCH_THRESHOLD_HZ: erkak/ayol taxminiy chegarasi, standart 165 Hz.
+- DUB_BACKGROUND_VOLUME: asl fon audio balandligi, standart 0.14.
 - TRANSLATION_MODEL: standart facebook/nllb-200-distilled-600M.
 - COSYVOICE_DIR: CosyVoice source papkasi.
 - COSYVOICE_BASE_MODEL: CosyVoice2-0.5B model papkasi.
@@ -48,7 +52,7 @@ python navoiy-tts/inference.py --cosyvoice-dir CosyVoice --base-model-dir CosyVo
 Hostingda DATA_DIR uchun persistent disk ulang. Model fayllari va foydalanuvchi audio namunalari repozitoriyaga commit qilinmasin.
 
 ## Hozirgi MVP cheklovlari
-Joriy dublyaj pitch asosida erkak/ayol segmentlarini taxminan ajratadi va ularga tanlangan Yigit/Qiz profillarini qo‘llaydi. Bu to‘liq speaker diarizatsiyasi emas: bir xil jinsdagi bir nechta odamni alohida shaxs sifatida ajratmaydi, pitch diapazonlari ustma-ust tushishi mumkin.
+Joriy dublyaj mahalliy Resemblyzer embeddinglari bilan segmentlarni speaker klasterlariga ajratadi va pitch medianasi asosida klasterga Yigit/Qiz profilini biriktiradi. Bu to‘liq professional diarizatsiya emas; qisqa gaplar, ustma-ust nutq va shovqin klasterlash aniqligini pasaytirishi mumkin. Asl soundtrack 14% balandlikda saqlanadi, shu sababli ruscha asl nutq ham biroz eshitilishi mumkin.
 
 Ruscha subtitr matni emas, hozircha videoning ruscha audio nutqi ASR orqali olinadi; subtitr fayli bilan sinxronlashtirish ham keyingi bosqich.
 
