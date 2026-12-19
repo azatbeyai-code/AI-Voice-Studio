@@ -20,7 +20,7 @@ DB = DATA / "studio.sqlite3"
 for folder in (DATA, VOICE_DIR, VIDEO_DIR, SUBTITLE_DIR, OUTPUT_DIR):
     folder.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="AI Voice Studio", version="0.2.0")
+app = FastAPI(title="AI Voice Studio", version="0.3.0")
 ALLOWED_AUDIO = {".wav", ".mp3", ".m4a", ".ogg", ".flac"}
 ALLOWED_VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".avi"}
 
@@ -170,7 +170,6 @@ def delete_voice(voice_id: str):
         conn.execute("DELETE FROM samples WHERE voice_id=?", (voice_id,))
         conn.execute("DELETE FROM voices WHERE id=?", (voice_id,))
     shutil.rmtree(VOICE_DIR / voice_id, ignore_errors=True)
-    # The remote voice is intentionally not deleted automatically.
     return {"ok": True}
 
 
@@ -209,11 +208,11 @@ def download_subtitles(job_id: str):
 
 
 
-def run_dubbing_job(job_id: str, video_path: Path, reference_path: Path):
+def run_dubbing_job(job_id: str, video_path: Path, male_reference: Path, female_reference: Path):
     work = DATA / "dubbing" / job_id
     output = OUTPUT_DIR / f"{job_id}_uz.mp4"
     try:
-        process_video(video_path, reference_path, output, work)
+        process_video(video_path, male_reference, female_reference, output, work)
         with db() as conn:
             conn.execute("UPDATE dubbing_jobs SET status='completed', output_file=? WHERE id=?",
                          (str(output.relative_to(DATA)), job_id))
@@ -226,21 +225,25 @@ def run_dubbing_job(job_id: str, video_path: Path, reference_path: Path):
 
 @app.post("/api/dubbing")
 async def create_dubbing(background: BackgroundTasks, video: UploadFile = File(...),
-                         voice_id: str = Form(...)):
+                         male_voice_id: str = Form(...), female_voice_id: str = Form(...)):
     ext = Path(safe_name(video.filename)).suffix.lower()
     if ext not in ALLOWED_VIDEO:
         raise HTTPException(400, "MP4, MOV, MKV, WEBM yoki AVI video yuklang")
     with db() as conn:
-        voice = conn.execute("SELECT id FROM voices WHERE id=?", (voice_id,)).fetchone()
-        sample = conn.execute("SELECT filename FROM samples WHERE voice_id=? ORDER BY created_at LIMIT 1",
-                              (voice_id,)).fetchone()
-    if not voice:
-        raise HTTPException(404, "Ovoz profili topilmadi")
-    if not sample:
-        raise HTTPException(400, "Tanlangan ovozga avval audio namuna yuklang")
-    reference = DATA / sample["filename"]
-    if not reference.is_file():
-        raise HTTPException(500, "Ovoz namunasi serverda topilmadi")
+        male_voice = conn.execute("SELECT id FROM voices WHERE id=?", (male_voice_id,)).fetchone()
+        female_voice = conn.execute("SELECT id FROM voices WHERE id=?", (female_voice_id,)).fetchone()
+        male_sample = conn.execute("SELECT filename FROM samples WHERE voice_id=? ORDER BY created_at LIMIT 1",
+                                   (male_voice_id,)).fetchone()
+        female_sample = conn.execute("SELECT filename FROM samples WHERE voice_id=? ORDER BY created_at LIMIT 1",
+                                     (female_voice_id,)).fetchone()
+    if not male_voice or not female_voice:
+        raise HTTPException(404, "Yigit yoki qiz ovoz profili topilmadi")
+    if not male_sample or not female_sample:
+        raise HTTPException(400, "Yigit va qiz profillarining ikkalasiga ham audio namuna yuklang")
+    male_reference = DATA / male_sample["filename"]
+    female_reference = DATA / female_sample["filename"]
+    if not male_reference.is_file() or not female_reference.is_file():
+        raise HTTPException(500, "Ovoz namunalaridan biri serverda topilmadi")
     job_id = uuid.uuid4().hex
     video_path = VIDEO_DIR / f"dub_{job_id}{ext}"
     with video_path.open("wb") as out:
@@ -248,7 +251,7 @@ async def create_dubbing(background: BackgroundTasks, video: UploadFile = File(.
     with db() as conn:
         conn.execute("INSERT INTO dubbing_jobs(id,filename,status,created_at) VALUES(?,?,?,?)",
                      (job_id, safe_name(video.filename), "processing", now()))
-    background.add_task(run_dubbing_job, job_id, video_path, reference)
+    background.add_task(run_dubbing_job, job_id, video_path, male_reference, female_reference)
     return {"id": job_id, "status": "processing"}
 
 
