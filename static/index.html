@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Voice Studio</title>
+<style>
+:root{font-family:system-ui,-apple-system,sans-serif;color:#202431;background:#f4f6f9}
+body{margin:0}.wrap{max-width:900px;margin:auto;padding:24px 16px}
+h1{margin:0 0 6px}.muted{color:#697386}.panel{background:white;border:1px solid #e0e5ec;border-radius:12px;padding:18px;margin:18px 0}
+input,textarea,select,button{font:inherit;padding:11px;border:1px solid #ccd3dd;border-radius:8px;width:100%;box-sizing:border-box;margin:6px 0}
+button{background:#202b3c;color:white;border:0;font-weight:600;cursor:pointer}button.secondary{background:#e9edf3;color:#202431}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.voice{border:1px solid #e0e5ec;border-radius:9px;padding:12px;margin:10px 0}
+small{color:#687386}.status{padding:10px;background:#eef3f8;border-radius:8px;margin-top:10px}
+@media(max-width:600px){.grid{grid-template-columns:1fr}}
+</style></head>
+<body><main class="wrap">
+<h1>AI Voice Studio</h1><p class="muted">Ovozlarni saqlang. Videodan subtitr yarating.</p>
+<section class="panel"><h2>Ovozlar kutubxonasi</h2>
+<form id="voiceForm"><input name="name" placeholder="Ovoz egasining nomi" required>
+<textarea name="description" placeholder="Tavsif (masalan: ayol, sokin ovoz)"></textarea>
+<label><input style="width:auto" type="checkbox" name="consent_confirmed" required> Ovoz egasining roziligi bor</label>
+<button>Yangi ovoz yaratish</button></form>
+<div id="voices"><p class="muted">Yuklanmoqda...</p></div></section>
+<section class="panel"><h2>Ovoz namunasi qo‘shish</h2>
+<form id="sampleForm"><select name="voice_id" id="voiceSelect" required><option value="">Avval ovozni tanlang</option></select>
+<textarea name="transcript" placeholder="Yozilgan audioda aynan nima aytilgan? (matn)" required></textarea>
+<label>Audio fayl (WAV tavsiya qilinadi)</label><input name="audio" type="file" accept="audio/*" required>
+<button>Namunani saqlash</button></form><small>Toza, shovqinsiz yozuv va uning aniq matni ovozni yaxshiroq o‘rganishga yordam beradi.</small></section>
+<section class="panel"><h2>Videodan subtitr olish</h2>
+<form id="videoForm"><input name="video" type="file" accept="video/*" required>
+<select name="language"><option value="auto">Tilni avtomatik aniqlash</option><option value="uz">O‘zbekcha</option><option value="ru">Ruscha</option><option value="en">Inglizcha</option><option value="tr">Turkcha</option></select>
+<button>Videoni tahlil qilish</button></form><div id="jobStatus" class="status" hidden></div></section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+async function api(url,opts={}){const r=await fetch(url,opts);const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.detail||"Xatolik yuz berdi");return d}
+async function refresh(){try{const voices=await api("/api/voices");$("#voices").innerHTML=voices.length?voices.map(v=>'<div class="voice"><b>'+esc(v.name)+'</b><p>'+esc(v.description||"")+'</p><small>'+v.samples.length+' ta audio namuna</small><button class="secondary" onclick="deleteVoice(\''+v.id+'\')">O‘chirish</button></div>').join(""):"<p class='muted'>Hozircha ovoz yo‘q.</p>";$("#voiceSelect").innerHTML='<option value="">Ovozni tanlang</option>'+voices.map(v=>'<option value="'+v.id+'">'+esc(v.name)+'</option>').join("")}catch(e){$("#voices").textContent=e.message}}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+window.deleteVoice=async id=>{if(!confirm("Bu ovoz va namunalari o‘chirilsinmi?"))return;try{await api("/api/voices/"+id,{method:"DELETE"});refresh()}catch(e){alert(e.message)}};
+$("#voiceForm").onsubmit=async e=>{e.preventDefault();try{const d=new FormData(e.target);await api("/api/voices",{method:"POST",body:d});e.target.reset();await refresh();alert("Ovoz profili saqlandi")}catch(x){alert(x.message)}};
+$("#sampleForm").onsubmit=async e=>{e.preventDefault();try{const d=new FormData(e.target),id=d.get("voice_id");await api("/api/voices/"+id+"/samples",{method:"POST",body:d});e.target.reset();await refresh();alert("Audio namuna saqlandi")}catch(x){alert(x.message)}};
+$("#videoForm").onsubmit=async e=>{e.preventDefault();const box=$("#jobStatus");box.hidden=false;box.textContent="Video yuklanmoqda...";try{const d=await api("/api/jobs",{method:"POST",body:new FormData(e.target)});poll(d.id)}catch(x){box.textContent=x.message}};
+async function poll(id){const box=$("#jobStatus");try{const j=await api("/api/jobs/"+id);if(j.status==="completed"){box.innerHTML='Subtitr tayyor. <a href="/api/jobs/'+id+'/subtitles">SRT faylni yuklab olish</a>';return}if(j.status==="failed"){box.textContent=j.error||"Tahlil bajarilmadi";return}box.textContent="Nutq aniqlanmoqda...";setTimeout(()=>poll(id),2500)}catch(e){box.textContent=e.message}}
+refresh();
+</script></body></html>
