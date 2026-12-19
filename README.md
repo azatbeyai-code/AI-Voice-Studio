@@ -1,39 +1,54 @@
 # AI Voice Studio
 
-AI Voice Studio — ovoz profillari kutubxonasi, matnni tanlangan ovozda gapirtirish va videodan subtitr olish uchun boshlang‘ich modul.
+AI Voice Studio — ruscha videodagi nutqni aniqlash, o‘zbekchaga tarjima qilish va foydalanuvchi yuklagan rozilikli ovoz namunasi bilan dublyaj qilish uchun loyiha.
 
-## Hozirgi modullar
-- Alohida ovoz profillari: masalan, **Yigit ovozi** va **Qiz ovozi**.
-- Har bir profilga MP3/WAV/M4A/OGG/FLAC audio namunalarini va namunada aytilgan matnni saqlash.
-- ElevenLabs orqali rozilik tasdiqlangan ovoz uchun voice-clone model yaratish.
-- Tanlangan ovoz bilan matnni MP3 formatida gapirtirish.
-- Video yuklash, FFmpeg orqali audio ajratish, faster-whisper bilan SRT subtitr yaratish.
-- SQLite va audio fayllar DATA_DIR ichida saqlanadi.
+## Dublyaj oqimi
+1. Video audiosi ajratiladi va ruscha nutq segmentlari faster-whisper bilan aniqlanadi.
+2. Har bir segment mahalliy NLLB-200 modeli orqali rus tilidan o‘zbekchaga tarjima qilinadi.
+3. Navoiy TTS / CosyVoice2 yuklangan ovoz namunasidan foydalanib o‘zbekcha nutq yaratadi.
+4. Yangi nutq segmentlari asl nutq boshlangan vaqtga joylanadi va videoga MP4 sifatida qo‘shiladi.
+
+Bu oqim tashqi pullik TTS yoki tarjima API xizmatiga so‘rov yubormaydi. Modellar serverga yuklanib, serverning o‘zida ishlaydi.
+
+## Ovoz namunalarini qo‘shish
+Saytda Yigit ovozi va Qiz ovozi profillarini yarating, har biriga tegishli audio yozuvni va aynan aytilgan matnni yuklang. Audio yozuvlar DATA_DIR ichida saqlanadi; ularni GitHub repozitoriyasiga joylamang.
+
+Oldingi chatga yuborilgan audio fayllar hosting serveriga avtomatik ko‘chmaydi. Ularni saytga bir marta yuklash kerak; qayta yozib olish shart emas.
 
 ## Ishga tushirish
-Python 3.11+ va FFmpeg kerak.
+Python 3.11+, FFmpeg va CUDA GPU kerak.
 
 ```bash
 pip install -r requirements.txt
 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
+Navoiy TTS alohida mahalliy model runtime sifatida o‘rnatiladi. CosyVoice kodi va Navoiy checkpoint fayllarini serverga joylang:
+- CosyVoice: https://github.com/FunAudioLLM/CosyVoice
+- Navoiy TTS: https://huggingface.co/aisha-org/navoiy-tts
+
+Rasmiy inference skripti quyidagi argumentlardan foydalanadi:
+```bash
+python navoiy-tts/inference.py --cosyvoice-dir CosyVoice --base-model-dir CosyVoice/pretrained_models/CosyVoice2-0.5B --checkpoint navoiy-tts/emotion_600h_joint.pt --reference reference.wav --text "Assalomu alaykum." --emotion calm --output output.wav
+```
+
 ## Muhit sozlamalari
-- `DATA_DIR`: doimiy ma'lumotlar papkasi.
-- `ELEVENLABS_API_KEY`: ElevenLabs API kaliti; ovoz modelini yaratish va TTS uchun kerak.
-- `WHISPER_MODEL`: faster-whisper modeli (standart: small).
-- `WHISPER_DEVICE`: cpu yoki mos GPU hostda cuda.
-- `WHISPER_COMPUTE_TYPE`: standart int8.
+- DATA_DIR: doimiy ma'lumotlar va audio fayllar papkasi.
+- WHISPER_MODEL: ASR modeli, standart small.
+- WHISPER_DEVICE: ASR uchun cpu yoki cuda.
+- WHISPER_COMPUTE_TYPE: standart int8.
+- TRANSLATION_MODEL: standart facebook/nllb-200-distilled-600M.
+- COSYVOICE_DIR: CosyVoice source papkasi.
+- COSYVOICE_BASE_MODEL: CosyVoice2-0.5B model papkasi.
+- NAVOIY_CHECKPOINT: Navoiy .pt checkpoint yo‘li.
+- NAVOIY_INFERENCE: Navoiy inference.py yo‘li.
+- NAVOIY_PYTHON: Navoiy/CosyVoice CUDA muhitidagi Python executable.
 
-Hostingda `DATA_DIR` uchun persistent disk ulang. Audio namunalarni GitHub'ga joylamang.
+Hostingda DATA_DIR uchun persistent disk ulang. Model fayllari va foydalanuvchi audio namunalari repozitoriyaga commit qilinmasin.
 
-## Sinash tartibi
-1. Saytda **Yigit ovozi** profilini yarating va uning audio namunasini yuklang.
-2. **Qiz ovozi** profilini yarating va qiz ovozi audio namunasini yuklang.
-3. Har bir profil ichida **AI ovoz modelini yaratish** tugmasini bosing.
-4. Matnni tanlangan ovozda gapirtirib, MP3 ni eshiting.
+## Hozirgi MVP cheklovlari
+Joriy dublyaj bitta tanlangan ovoz namunasini butun videodagi nutq segmentlariga qo‘llaydi. Bir videodagi bir nechta personajni avtomatik diarizatsiya qilib, har bir erkak/ayol personajni alohida Yigit/Qiz profiliga bog‘lash keyingi bosqichda qo‘shiladi.
 
-## Hozircha mavjud bo'lmagan funksiyalar
-Hozirgi versiya matnni tanlangan klon ovozida gapirtiradi va videodan subtitr oladi. Videodagi turli personajlarni avtomatik aniqlash, ularga ovoz taqsimlash, nutqni original vaqtga moslash va tayyor dublyaj videosini eksport qilish keyingi bosqichda qo'shiladi.
+Ruscha subtitr matni emas, hozircha videoning ruscha audio nutqi ASR orqali olinadi; subtitr fayli bilan sinxronlashtirish ham keyingi bosqich.
 
-Ovoz klonlashdan oldin ovoz egasining aniq roziligini oling. ElevenLabs API tariflari va ovoz klonlash imkoniyati hisob turiga bog'liq.
+Navoiy TTS rasmiy inference skripti CUDA GPU talab qiladi. GPU bo‘lmagan FadeHost muhitida dublyaj ishlamaydi; modelni CUDA GPU serverida ishga tushirish kerak. Kodni GitHub'ga yuborish modelning yuklanganini yoki runtime tayyorligini anglatmaydi.
