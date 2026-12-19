@@ -101,11 +101,57 @@ def transcribe_job(job_id: str, video_path: Path, language: str):
         audio_path.unlink(missing_ok=True)
 
 
+def _configured_path(env_name: str, default: str) -> Path:
+    value = Path(os.getenv(env_name, default))
+    return value if value.is_absolute() else BASE / value
+
+
+def dubbing_runtime_status():
+    try:
+        import torch
+        cuda_available = bool(torch.cuda.is_available())
+    except Exception:
+        cuda_available = False
+
+    inference = _configured_path("NAVOIY_INFERENCE", "navoiy-tts/inference.py")
+    checkpoint = _configured_path("NAVOIY_CHECKPOINT", "navoiy-tts/emotion_600h_joint.pt")
+    base_model = _configured_path(
+        "COSYVOICE_BASE_MODEL", "CosyVoice/pretrained_models/CosyVoice2-0.5B"
+    )
+    missing = []
+    if not inference.is_file():
+        missing.append("Navoiy inference.py")
+    if not checkpoint.is_file():
+        missing.append("Navoiy checkpoint")
+    if not base_model.is_dir():
+        missing.append("CosyVoice2 base model")
+
+    ready = cuda_available and not missing
+    if not cuda_available:
+        message = "Dublyaj serverida CUDA GPU aniqlanmadi."
+    elif missing:
+        message = "Model fayllari yetishmaydi: " + ", ".join(missing)
+    else:
+        message = "Dublyaj muhiti tayyor."
+    return {
+        "ready": ready,
+        "cuda_available": cuda_available,
+        "missing_models": missing,
+        "message": message,
+    }
+
+
 @app.get("/api/health")
 def health():
-    return {"ok": True, "service": "AI Voice Studio", "version": "0.3.0",
-            "local_dubbing": True,
-            "tts_model_ready": Path(os.getenv("NAVOIY_INFERENCE", "navoiy-tts/inference.py")).exists()}
+    runtime = dubbing_runtime_status()
+    return {
+        "ok": True,
+        "service": "AI Voice Studio",
+        "version": "0.3.0",
+        "local_dubbing": True,
+        "dubbing_ready": runtime["ready"],
+        "dubbing_runtime": runtime,
+    }
 
 
 @app.get("/api/voices")
@@ -226,6 +272,12 @@ def run_dubbing_job(job_id: str, video_path: Path, male_reference: Path, female_
 @app.post("/api/dubbing")
 async def create_dubbing(background: BackgroundTasks, video: UploadFile = File(...),
                          male_voice_id: str = Form(...), female_voice_id: str = Form(...)):
+    runtime = dubbing_runtime_status()
+    if not runtime["ready"]:
+        raise HTTPException(
+            status_code=503,
+            detail=runtime["message"] + " Sayt serveri ishlashi mumkin, lekin dublyaj uchun GPU va model fayllari kerak.",
+        )
     ext = Path(safe_name(video.filename)).suffix.lower()
     if ext not in ALLOWED_VIDEO:
         raise HTTPException(400, "MP4, MOV, MKV, WEBM yoki AVI video yuklang")
