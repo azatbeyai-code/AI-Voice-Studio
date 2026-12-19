@@ -18,10 +18,11 @@ button{background:#202b3c;color:white;border:0;font-weight:600;cursor:pointer}bu
 <small>Avval bergan yozuvlaringizni shu yerga yuklang. Qaytadan yozish shart emas.</small></section>
 <section class="panel"><h2>3. Videoni o‘zbekcha dublyaj qilish</h2><form id="dubbingForm">
 <input name="video" type="file" accept="video/*" required>
-<select name="voice_id" id="dubVoice" required><option value="">Dublyaj ovozini tanlang</option></select>
+<label>Erkak personajlar uchun ovoz</label><select name="male_voice_id" id="maleVoice" required><option value="">Yigit ovozini tanlang</option></select>
+<label>Ayol personajlar uchun ovoz</label><select name="female_voice_id" id="femaleVoice" required><option value="">Qiz ovozini tanlang</option></select>
 <button>O‘zbekcha dublyajni boshlash</button></form>
 <div id="dubStatus" class="status" hidden></div>
-<p class="muted"><small>Hozirgi dastlabki bosqichda bitta tanlangan ovoz butun videoga qo‘llanadi. Bir videodagi bir nechta personajni alohida aniqlab, yigit/qiz ovoziga avtomatik taqsimlash keyingi bosqichda qo‘shiladi.</small></p></section>
+<p class="muted"><small>Nutq ohangining balandligiga qarab erkak va ayol segmentlari ajratiladi; mos ravishda tanlangan Yigit/Qiz profili qo‘llanadi. Bu avtomatik ajratish taxminiy bo‘lib, ovozlar bir-biriga yaqin bo‘lsa xato qilishi mumkin.</small></p></section>
 </main><script>
 const $=s=>document.querySelector(s);
 async function req(url,opts={}){const r=await fetch(url,opts);if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.detail||"Xatolik yuz berdi")}return r}
@@ -29,7 +30,7 @@ async function data(url,opts={}){return (await req(url,opts)).json()}
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function preset(name,description){$('#voiceForm [name=name]').value=name;$('#voiceForm [name=description]').value=description;$('#voiceForm').scrollIntoView({behavior:"smooth"})}
 async function refresh(){try{const voices=await data("/api/voices");$('#voices').innerHTML=voices.length?voices.map(v=>'<div class="voice"><b>'+esc(v.name)+'</b><p class="muted">'+esc(v.description)+'</p><small>'+v.samples.length+' ta audio namuna saqlangan</small><button class="secondary" onclick="removeVoice(\''+v.id+'\')">Profilni o‘chirish</button></div>').join(""):"<p class='muted'>Hali ovoz profili yaratilmagan.</p>";
-const opts='<option value="">Ovozni tanlang</option>'+voices.map(v=>'<option value="'+v.id+'">'+esc(v.name)+(v.samples.length?'':' — audio yuklanmagan')+'</option>').join("");$('#voiceSelect').innerHTML=opts;$('#dubVoice').innerHTML=opts;
+const opts='<option value="">Ovozni tanlang</option>'+voices.filter(v=>v.samples.length).map(v=>'<option value="'+v.id+'">'+esc(v.name)+'</option>').join("");$('#voiceSelect').innerHTML=opts;$('#maleVoice').innerHTML='<option value="">Yigit ovozini tanlang</option>'+voices.filter(v=>v.samples.length).map(v=>'<option value="'+v.id+'">'+esc(v.name)+'</option>').join("");$('#femaleVoice').innerHTML='<option value="">Qiz ovozini tanlang</option>'+voices.filter(v=>v.samples.length).map(v=>'<option value="'+v.id+'">'+esc(v.name)+'</option>').join("");
 }catch(e){$('#voices').textContent=e.message}}
 window.removeVoice=async id=>{if(!confirm("Profil va uning audio namunalari o‘chirilsinmi?"))return;try{await data("/api/voices/"+id,{method:"DELETE"});refresh()}catch(e){alert(e.message)}};
 $('#voiceForm').onsubmit=async e=>{e.preventDefault();try{await data("/api/voices",{method:"POST",body:new FormData(e.target)});e.target.reset();await refresh();alert("Profil saqlandi")}catch(x){alert(x.message)}};
